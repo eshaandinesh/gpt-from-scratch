@@ -4,13 +4,18 @@ import torch.nn.functional as F
 import torch.optim as optim
 
 # config
-batch_size = 32
-block_size = 8
+batch_size = 64
+block_size = 256
 max_iters = 5000
-eval_interval = 300
-learning_rate = 1e-3
+eval_interval = 500
+learning_rate = 3e-4
 eval_iters = 200
-n_emb = 32
+n_emb = 384
+n_head = 6
+n_layer = 6
+dropout = 0.2
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
 torch.manual_seed(1306)
 
 # data
@@ -40,6 +45,7 @@ def get_batch(split):
     indx = torch.randint(len(data) - block_size, (batch_size,))
     x = torch.stack([data[i: i + block_size] for i in indx])
     y = torch.stack([data[i + 1: i + block_size + 1] for i in indx])
+    x, y = x.to(device), y.to(device)
     return x, y
 
 
@@ -53,15 +59,18 @@ class Head(nn.Module):
         self.value = nn.Linear(n_emb, head_size, bias=False)
         self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size))) #tril isnt a parameter of the module so needs to be done like this 
 
+        self.dropout = nn.Dropout(dropout)
+
     def forward(self, x):
         B, T, C = x.shape
         k = self.key(x) # (B, T, head_size)
         q = self.query(x) # (B, T, head_size)
 
         wei = q @ k.transpose(-2, -1) # (B, T, head_size) * (B, head_size, T) -> (B, T, T)
-        wei = wei * C ** -0.5 # scaling the vector so that it has more even spread of values
+        wei = wei * k.shape[-1] ** -0.5 # scaling the vector so that it has more even spread of values
         wei = wei.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
         wei = F.softmax(wei, dim =-1)
+        wei = self.dropout(wei)
 
         v = self.value(x)
         out = wei @ v # (B, T, T) @ (B, T, C) -> (B, T, C)
@@ -75,10 +84,12 @@ class MultiHeadAttention(nn.Module):
         super().__init__()
         self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
         self.proj = nn.Linear(n_emb, n_emb)
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, x):
         out = torch.cat([h(x) for h in self.heads], dim=-1)
         out = self.proj(out)
+        out = self.dropout(out)
         return out
 
 
@@ -91,6 +102,7 @@ class FeedForward(nn.Module):
             nn.Linear(n_emb, 4 * n_emb), 
             nn.ReLU(), 
             nn.Linear(4 * n_emb, n_emb), 
+            nn.Dropout(dropout),
         )
 
     def forward(self, x):
@@ -121,22 +133,19 @@ class BigramModel(nn.Module):
         self.position_embedding_table = nn.Embedding(block_size, n_emb)
         # self.sa_heads = MultiHeadAttention(4, n_emb // 4) #we want it to total up to n_emb so its like 4 heads with 8 dim self attention
         # self.ffwd = FeedForward(n_emb)
-        self.blocks = nn.Sequential(
-            Block(n_emb, n_head=4),
-            Block(n_emb, n_head=4),
-            Block(n_emb, n_head=4),
-            nn.LayerNorm(n_emb),
-        )
+        self.blocks = nn.Sequential(*[Block(n_emb, n_head= n_head) for _ in range(n_layer)])
+        self.ln_f = nn.LayerNorm(n_emb)
         self.lm_head = nn.Linear(n_emb, vocab_size)
 
     def forward(self, idx, targets=None):
         B, T = idx.shape
         token_emb = self.token_embedding_table(idx) #(B, T, C)
-        pos_emb = self.position_embedding_table(torch.arange(T)) #(T, C)
+        pos_emb = self.position_embedding_table(torch.arange(T, device=device)) #(T, C)
         x = token_emb + pos_emb # (B, T, C)
         # x = self.sa_heads(x) #applies one head of self attention (B, T, C)
         # x = self.ffwd(x)
         x = self.blocks(x)
+        x = self.ln_f(x)
         logits = self.lm_head(x) #(B, T, vocab_size)
 
         if targets is None:
@@ -177,7 +186,8 @@ def estimate_loss(eval_iters=200):
     return out
 
 model = BigramModel()
-optimizer = optim.AdamW(model.parameters(), lr=1e-3) 
+model = model.to(device)
+optimizer = optim.AdamW(model.parameters(), lr=learning_rate) 
 
 for epoch in range(max_iters):
     if epoch % eval_interval == 0:
@@ -191,6 +201,6 @@ for epoch in range(max_iters):
     optimizer.step()
 
 # generation
-context = torch.zeros((1, 1), dtype=torch.long)
+context = torch.zeros((1, 1), dtype=torch.long, device=device)
 output = model.generate(context, max_new_tokens=500)
 print(decode(output[0].tolist()))
