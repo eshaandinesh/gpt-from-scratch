@@ -60,11 +60,15 @@ class BigramModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.token_embedding_table = nn.Embedding(vocab_size, n_emb)
-        self.lm_head = nn.Linear(self.token_embedding_table, vocab_size)
+        self.position_embedding_table = nn.Embedding(block_size, n_emb)
+        self.lm_head = nn.Linear(n_emb, vocab_size)
 
     def forward(self, idx, targets=None):
+        B, T = idx.shape
         token_emb = self.token_embedding_table(idx) #(B, T, C)
-        logits = self.lm_head(token_emb) #(B, T, vocab_size)
+        pos_emb = self.position_embedding_table(torch.arange(T)) #(T, C)
+        x = token_emb + pos_emb # (B, T, C)
+        logits = self.lm_head(x) #(B, T, vocab_size)
 
         if targets is None:
             return logits, None
