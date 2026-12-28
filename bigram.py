@@ -4,8 +4,12 @@ import torch.nn.functional as F
 import torch.optim as optim
 
 # config
+batch_size = 32
 block_size = 8
-batch_size = 4
+max_iters = 3000
+eval_interval = 300
+learning_rate = 1e-2
+eval_iters = 200
 torch.manual_seed(1306)
 
 # data
@@ -96,10 +100,9 @@ def estimate_loss(eval_iters=200):
 # training    
 model = BigramModel(vocab_size)
 optimizer = optim.AdamW(model.parameters(), lr=1e-3) 
-epochs = 10000
 
-for epoch in range(epochs):
-    if epoch % 1000 == 0:
+for epoch in range(max_iters):
+    if epoch % eval_interval == 0:
         stats = estimate_loss()
         print(f"step {epoch}: train loss {stats['train']:.4f}, val loss {stats['val']:.4f}")
     
@@ -111,5 +114,5 @@ for epoch in range(epochs):
 
 # generation
 context = torch.zeros((1, 1), dtype=torch.long)
-output = model.generate(context, max_new_tokens=200)
+output = model.generate(context, max_new_tokens=500)
 print(decode(output[0].tolist()))
