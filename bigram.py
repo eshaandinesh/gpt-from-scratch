@@ -10,6 +10,7 @@ max_iters = 3000
 eval_interval = 300
 learning_rate = 1e-2
 eval_iters = 200
+n_emb = 32
 torch.manual_seed(1306)
 
 # data
@@ -56,12 +57,14 @@ def get_batch(split):
 
 # model
 class BigramModel(nn.Module):
-    def __init__(self, vocab_size):
+    def __init__(self):
         super().__init__()
-        self.token_embedding_table = nn.Embedding(vocab_size, vocab_size)
+        self.token_embedding_table = nn.Embedding(vocab_size, n_emb)
+        self.lm_head = nn.Linear(self.token_embedding_table, vocab_size)
 
     def forward(self, idx, targets=None):
-        logits = self.token_embedding_table(idx)
+        token_emb = self.token_embedding_table(idx) #(B, T, C)
+        logits = self.lm_head(token_emb) #(B, T, vocab_size)
 
         if targets is None:
             return logits, None
@@ -98,7 +101,7 @@ def estimate_loss(eval_iters=200):
     return out
 
 # training    
-model = BigramModel(vocab_size)
+model = BigramModel()
 optimizer = optim.AdamW(model.parameters(), lr=1e-3) 
 
 for epoch in range(max_iters):
